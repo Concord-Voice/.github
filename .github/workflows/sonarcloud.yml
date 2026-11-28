@@ -4,33 +4,199 @@ name: SonarCloud
 # org, private repositories included (owner decision, 2026-11-04).
 # Automatic Analysis stays off, because SonarCloud rejects a CI scan while
 # it is on.
+#
+# Protected bridge: no job that runs on pull_request ever holds SONAR_TOKEN.
+# A PR controls this file, the scanner config and the tree, so a token in a
+# PR job could be exfiltrated. Instead:
+#   1. pull_request: `coverage` runs the PR's tests with no secret and
+#      uploads the report; `protected-sonar` (no secret) dispatches this
+#      workflow on main and waits for it.
+#   2. workflow_dispatch on main: the `sonarcloud` job, bound to the
+#      `protected-sonar` environment (deployable from main only), re-checks the
+#      caller run and PR against the API with .github/scripts/protected_sonar.py
+#      from main, takes the coverage report as bounded data, writes the PR tree out
+#      as plain files, and scans it with main's sonar-project.properties. The
+#      SonarCloud App then posts the required `SonarCloud Code Analysis` check.
+#   3. push to main: the same job scans main with that run's coverage.
+# The PR-side dispatcher is PR-controlled and trusted for nothing: an edited
+# copy can only dispatch main's code, or reach a non-main ref that the
+# environment refuses (and `reject-disabled-dispatch` fails loudly).
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      caller_run_id:
+        description: "Dispatching pull_request run ID"
+        type: string
+        required: true
+      caller_run_attempt:
+        description: "Dispatching run attempt"
+        type: string
+        required: true
+      pr_number:
+        description: "Candidate PR number"
+        type: string
+        required: true
+      expected_head_sha:
+        description: "Candidate PR head SHA"
+        type: string
+        required: true
+      expected_base_sha:
+        description: "Candidate PR base SHA"
+        type: string
+        required: true
 
 permissions: {}
 
 concurrency:
-  group: sonarcloud-${{ github.event.pull_request.number || github.ref }}
+  group: sonarcloud-${{ github.event_name == 'workflow_dispatch' && format('pr-{0}', inputs.pr_number) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  sonarcloud:
-    name: SonarCloud
-    # Fork PRs get no secrets, so only same-repository PRs and main are scanned.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+  coverage:
+    name: Coverage
+    # PR-controlled tests run in a job without the Sonar secret. Fork PRs get
+    # no dispatch permission, so they are not measured.
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the protected SonarCloud bridge
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/protected-sonar-test-venv"
+          python="$RUNNER_TEMP/protected-sonar-test-venv/bin/python"
+          "$python" -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --no-deps -r .github/scripts/requirements-protected-sonar.txt
+          "$python" -m pip install --disable-pip-version-check --no-index --no-deps 'coverage @ https://files.pythonhosted.org/packages/fb/b5/3039295337fcda9dfcaf6d4d294246c4400587d8f4a23b29b001c5cea588/coverage-7.17.4-py3-none-any.whl#sha256=0f9547c30aeef70904ede391f4cb43d2ddd0a0d2d8fb4a96c75cc422f64afaac'
+          "$python" -I -m coverage run --branch --include=.github/scripts/protected_sonar.py .github/scripts/test_protected_sonar.py
+          "$python" -I -m coverage xml --fail-under=80 -o coverage/protected-sonar.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-coverage
+          path: |
+            coverage/protected-sonar.xml
+          if-no-files-found: error
+          retention-days: 1
+
+
+  protected-sonar:
+    name: Protected SonarCloud dispatch
+    needs: coverage
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # The child scan is bounded at 20 minutes; the margin covers queueing.
+    timeout-minutes: 30
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch and watch the main-owned scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # API version 2026-03-10 returns the dispatched run's ID.
+          child="$(gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GH_REPO/actions/workflows/sonarcloud.yml/dispatches" \
+            -f ref=main -f "inputs[caller_run_id]=$RUN_ID" -f "inputs[caller_run_attempt]=$RUN_ATTEMPT" \
+            -f "inputs[pr_number]=$PR_NUMBER" -f "inputs[expected_head_sha]=$HEAD_SHA" \
+            -f "inputs[expected_base_sha]=$BASE_SHA" --jq '.workflow_run_id')"
+          if [[ ! "$child" =~ ^[1-9][0-9]{0,18}$ ]]; then
+            echo "::error::Dispatch returned no run ID."
+            exit 1
+          fi
+          echo "Protected SonarCloud run: https://github.com/$GH_REPO/actions/runs/$child" >> "$GITHUB_STEP_SUMMARY"
+          # A successful dispatch can reply before the run endpoint is readable.
+          # Wait for this exact ID to register without sending another dispatch.
+          for (( registration_attempt=1; registration_attempt<=10; registration_attempt++ )); do
+            if registered="$(gh api "repos/$GH_REPO/actions/runs/$child" --jq '.id' 2>&1)"; then
+              if [[ "$registered" != "$child" ]]; then
+                echo "::error::Protected SonarCloud run ID did not match the dispatch receipt."
+                exit 1
+              fi
+              gh run watch "$child" --exit-status --interval 20
+              exit
+            fi
+            if [[ "$registered" != *"HTTP 404"* ]] || (( registration_attempt == 10 )); then
+              echo "::error::Could not verify registration of the dispatched SonarCloud run."
+              exit 1
+            fi
+            sleep 2
+          done
+
+  reject-disabled-dispatch:
+    name: Reject non-main dispatch
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Reject non-main protected dispatch
+        run: |
+          echo "::error::Protected SonarCloud dispatch was not loaded from main."
+          exit 1
+
+  sonarcloud:
+    name: SonarCloud
+    needs: coverage
+    # The only job that reads SONAR_TOKEN. `protected-sonar` admits main only,
+    # so a pull_request run (ref refs/pull/N/merge) never receives the token.
+    # !cancelled() lets the dispatch path run although coverage skips there.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && needs.coverage.result == 'success') || github.event_name == 'workflow_dispatch') }}
+    environment: protected-sonar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # full history for new-code detection and blame
           persist-credentials: false
+      - name: Download main coverage
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-coverage
+          path: coverage
+      - name: Install pinned XML parser
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/protected-sonar-venv"
+          "$RUNNER_TEMP/protected-sonar-venv/bin/python" -m pip install --only-binary=:all: --require-hashes --no-deps -r .github/scripts/requirements-protected-sonar.txt
+      - name: Verify caller and prepare inert PR tree
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CALLER_RUN_ID: ${{ inputs.caller_run_id }}
+          CALLER_RUN_ATTEMPT: ${{ inputs.caller_run_attempt }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.expected_head_sha }}
+          BASE_SHA: ${{ inputs.expected_base_sha }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/protected-sonar-venv/bin/python" -I -B .github/scripts/protected_sonar.py \
+            --caller-run-id "$CALLER_RUN_ID" --caller-run-attempt "$CALLER_RUN_ATTEMPT" \
+            --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" \
+            --analysis-dir "$RUNNER_TEMP/protected-sonar-analysis" \
+            --coverage-dir "$RUNNER_TEMP/protected-sonar-coverage"
       - name: SonarCloud scan
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        with:
+          args: ${{ github.event_name == 'workflow_dispatch' && format('-Dsonar.projectBaseDir={0}/protected-sonar-analysis -Dsonar.qualitygate.wait=true', runner.temp) || '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
