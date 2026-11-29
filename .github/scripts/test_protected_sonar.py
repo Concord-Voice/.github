@@ -60,6 +60,13 @@ class WorkflowTokenScope(unittest.TestCase):
         self.assertNotIn("ref: ${{", found["sonarcloud"])
         self.assertIn("github.ref != 'refs/heads/main'", found["reject-disabled-dispatch"])
 
+    def test_coverage_checkout_uses_pr_head_or_push_revision(self):
+        _, found = jobs()
+        self.assertIn(
+            "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+            found["coverage"],
+        )
+
 
     def test_dispatch_waits_only_for_registration_of_the_exact_id(self):
         _, found = jobs()
