@@ -54,8 +54,8 @@
 | :-- | :-- |
 | **v0.1.0 Alpha** | Shipped: servers, channels, DMs, voice & video, E2EE, roles |
 | **v0.2.0 Beta** | Shipped: attachments, chat upgrades, notifications, polish |
-| **v0.3.x Pre-GA** | **Current.** Desktop v0.3.1, Self-Hosted v0.3.0, and paid plans on the hosted service |
-| **v1.0.0 GA** | Planned for **January 2027**: mobile apps, production hardening across every surface |
+| **v0.4.x Pre-GA** | **Current.** Desktop v0.4.1, Self-Hosted v0.4.0, and paid plans on the hosted service |
+| **v1.0.0 GA** | Planned for **January 2027**: mobile apps (coming later during v1.0), production hardening across every surface |
 | **v1.1.0+** | A quarterly train of minor releases after GA |
 
 ## Repositories
