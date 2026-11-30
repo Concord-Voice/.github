@@ -99,7 +99,7 @@ sequenceDiagram
     H-->>C: Authorized events and initial state
 ```
 
-The control plane verifies credentials and account state before it mints a session. An access JWT authorizes API requests for up to 15 minutes. The longer-lived refresh token is random. The database holds its hash. The API can return the refresh token and set an HttpOnly cookie. Desktop and Mobile submit the token in the refresh header. Refresh rotates the token. The service tracks the session family and credential generation across rotations. Revocation reaches REST, WebSocket and voice admission. A consumed, expired or mismatched credential cannot authorize a new session. [Token implementation][tokens] · [Session-family checks][login-family] · [Credential generation][cred-epoch]
+The control plane verifies credentials and account state before it mints a session. An access JWT authorizes API requests for up to 15 minutes. The longer-lived refresh token is random. The database holds its hash. The API can return the refresh token and set an HttpOnly cookie. Desktop and Mobile submit the token in the refresh header. Refresh rotates the token. The service tracks the session family and credential generation across rotations. Revocation reaches REST, WebSocket and voice admission. A lost refresh response can leave the client holding the token it just rotated. For 30 seconds, the service can recover that session through its live successor. The request must match every recorded client signal, with at least one signal present. The service also checks the session family and account state. Revoking the family prevents this recovery. [Refresh handler][refresh] · [Grace recovery checks][grace] [Token implementation][tokens] · [Session-family checks][login-family] · [Credential generation][cred-epoch]
 
 The API supports verified registration, TOTP, WebAuthn and backup codes. Configuration and enrollment determine which methods a particular account can use. A backup code is single-use. A password or MFA step-up can authorize a specific sensitive operation. Managed SSO first establishes the provider identity. Link and MFA challenges bind the continuation to the original account and operation. Self-hosted mode suppresses provider sign-in and retains password login. [MFA][mfa] · [Account policy][auth-adr] · [Deployment policy][caps]
 
@@ -198,8 +198,8 @@ Hiding a DM removes it from one participant's list. Clearing history can hide me
 | Class | What enters storage | Who can inspect content |
 | --- | --- | --- |
 | Chat attachment | Client-encrypted object, storage location and routing metadata | Authorized clients with the correct key |
-| Avatar, banner or group icon | A processed, server-readable image | The service and authorized viewers |
-| Feedback screenshot | An image submitted to the feedback flow | The service and intended feedback recipients |
+| Avatar, banner or group icon | A processed, server-readable image | The service. Profile images and server icons have public read routes. Group DM icons require membership. |
+| Feedback screenshot | An image submitted to the feedback flow | The service and anyone with a live screenshot URL. [Public media routes][router] · [Screenshot delivery][delivery] |
 | Voice, camera or screen share | Live frames passing through the SFU or TURN relay | Participating clients after frame decryption |
 
 Desktop strips identifying metadata from supported image attachments before encryption. Format detection uses the file bytes. JPEG, PNG, GIF, WebP and supported HEIF containers have format-specific handling. This preserves features such as animation where possible. If a recognized image format fails inspection, the client refuses the upload. Video does not inherit an image parser's protection. Server-readable uploads use a separate validation and image-processing path. [Desktop image parser][image-parser] · [Upload handlers][media] · [Feedback images][feedback-images]
@@ -391,6 +391,7 @@ Platform capability, codec support and release state each affect what a person c
 [ctl]: https://github.com/Concord-Voice/Self-Hosted/blob/main/infrastructure/deploy/concord-ctl.sh
 [d-attest]: https://github.com/Concord-Voice/Desktop/blob/main/desktop/src/main/attestationService.ts
 [d-lock]: https://github.com/Concord-Voice/Desktop/blob/main/desktop/package-lock.json
+[delivery]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/control-plane/internal/media/handlers.go
 [desktop-e2ee]: https://github.com/Concord-Voice/Desktop/blob/main/desktop/src/renderer/services/e2ee/e2eeService.ts
 [desktop-guide]: https://github.com/Concord-Voice/Desktop/blob/main/docs/architecture.md
 [desktop-log]: https://github.com/Concord-Voice/Desktop/blob/main/desktop/src/renderer/utils/runtime/redactError.ts
@@ -419,6 +420,7 @@ Platform capability, codec support and release state each affect what a person c
 [frames]: https://github.com/Concord-Voice/Desktop/blob/main/desktop/src/renderer/services/e2ee/mediaEncryption.ts
 [friends]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/friends
 [gomod]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/control-plane/go.mod
+[grace]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/control-plane/internal/auth/grace_recovery_test.go
 [grants]: https://github.com/Concord-Voice/Self-Hosted/blob/main/docs/adr/0023-temporary-sbac-and-move-hierarchy-exception.md
 [health]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/health
 [hub]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/control-plane/internal/websocket/hub.go
@@ -466,6 +468,7 @@ Platform capability, codec support and release state each affect what a person c
 [rbac]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/rbac
 [recovery]: https://github.com/Concord-Voice/Self-Hosted/blob/main/docs/design/trusted-device-recovery.md
 [redemption]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/redemption
+[refresh]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/control-plane/internal/auth/handlers.go
 [reservations]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/reservationquota
 [room-placement]: https://github.com/Concord-Voice/Self-Hosted/tree/main/services/control-plane/internal/roomplacement
 [rooms]: https://github.com/Concord-Voice/Self-Hosted/blob/main/services/media-plane/src/lib/roomManager.ts
