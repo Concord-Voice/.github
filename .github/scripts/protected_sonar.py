@@ -39,6 +39,7 @@ CALLER_PATH = ".github/workflows/sonarcloud.yml"
 # mapped to the scanner property that reads them. `.xml` is Cobertura, `.info` LCOV.
 ARTIFACT = "sonar-coverage"
 REPORTS = {"protected-sonar.xml": "sonar.python.coverage.reportPaths"}
+COVERAGE_OUTSIDE_TREE = "coverage report names a file outside the PR tree"
 LCOV = re.compile(r"TN:[^\x00-\x1f\x7f]*|SF:.+|FN:\d+(,\d+)?,[^,\x00-\x1f\x7f]+|FNDA:\d+,[^,\x00-\x1f\x7f]+"
                   r"|(FNF|FNH|BRF|BRH|LF|LH):\d+|DA:\d+,\d+(,[\w+/=-]+)?|BRDA:\d+,\d+,\d+,(\d+|-)|end_of_record")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -224,11 +225,11 @@ def lcov_report(content, files, base):
         if line.startswith("SF:"):
             name = safe_path(line[3:])
             if name not in files:
-                raise Reject("coverage report names a file outside the PR tree")
+                raise Reject(COVERAGE_OUTSIDE_TREE)
             line = f"SF:{base}/{name}"
         out.append(line)
     if not any(line.startswith("SF:") for line in out):
-        raise Reject("coverage report names a file outside the PR tree")
+        raise Reject(COVERAGE_OUTSIDE_TREE)
     return ("\n".join(out) + "\n").encode()
 
 
@@ -253,11 +254,11 @@ def coverage_report(content, files, base):
     try:
         classes = list(root.iter("class"))
         if not classes:
-            raise Reject("coverage report names a file outside the PR tree")
+            raise Reject(COVERAGE_OUTSIDE_TREE)
         for c in classes:
             name = safe_path(c.get("filename"))
             if name not in files:
-                raise Reject("coverage report names a file outside the PR tree")
+                raise Reject(COVERAGE_OUTSIDE_TREE)
         for sources in root.findall("sources"):
             root.remove(sources)
         sources = root.makeelement("sources", {})
