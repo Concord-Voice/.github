@@ -1,4 +1,6 @@
 # Keeps the SHA-pinned actions in this repository's workflows up to date.
+# Minor+patch in one PR; majors open as their own PRs. Security updates
+# ignore cooldown.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -14,5 +16,4 @@ updates:
       default-days: 7
     groups:
       actions:
-        patterns:
-          - "*"
+        update-types: ["minor", "patch"]
