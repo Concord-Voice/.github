@@ -1,8 +1,14 @@
 .DS_Store
 
-# claude code shared layer — skills/agents are committed real-file copies synced from the
-# dev-tooling Master (scripts/sync-shared.sh); Claude Code cannot load symlinked skills.
-# Everything else under .claude/ (local symlinks, session state, settings) stays untracked.
+# claude code shared layer: skills, agents, hooks, rules and settings.json are committed
+# real-file copies written by Agentic-Dev-Tooling `install.sh claude --project .`.
+# Everything else under .claude/ (local symlinks, session state, settings.local.json) stays untracked.
 .claude/*
 !.claude/skills/
 !.claude/agents/
+!.claude/hooks/
+!.claude/rules/
+!.claude/settings.json
+!.claude/.agentic-dev-tooling.lock
+!.claude/repo-config.example.json
+!.claude/repo-config.reference.md

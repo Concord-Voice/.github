@@ -1,3 +1,11 @@
+## This repository
+
+- **What it is:** The organization `.github` repository: community-health defaults (SECURITY, SUPPORT, CODE_OF_CONDUCT, CONTRIBUTING), `AI_POLICY.md` and the public org profile.
+- **Visibility:** Public. Never name internal hosts, private repositories or their contents, or another comms product, in code, docs, commits, PR text or review comments.
+- **Checks before a PR:** `python3 tests/test_native_review_config.py` (needs `jq`).
+- `SECURITY.md` is byte-identical to the copy in `.github-private`. Change both in the same pair of PRs.
+- `.claude/skills/review-pr` is a hardened repository variant with its own test. Do not re-sync it from Agentic-Dev-Tooling.
+
 <!-- concord-tooling:begin -->
 ## Concord tooling
 

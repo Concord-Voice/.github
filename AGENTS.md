@@ -1,3 +1,5 @@
+Repository facts (what this repository is, its checks and rules) are in the `## This repository` section of `CLAUDE.md`. Read it first.
+
 <!-- concord-tooling:begin -->
 ## Concord tooling
 

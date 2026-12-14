@@ -1,0 +1,102 @@
+# Context7 Docs Discipline (shared)
+
+Single source of truth for the "fetch current dependency docs before engaging a
+third-party dependency" rule. Referenced by [`/issue-creation`](../issue-creation/SKILL.md)
+(Pre-Spec) and [`/dev-lifecycle`](../dev-lifecycle/SKILL.md) (PLAN + EXECUTE). Aligns
+with the org-wide Context7 convention.
+
+## The rule
+
+**When you design or implement work that engages a third-party dependency, fetch that
+dependency's current documentation from Context7 before writing the design or the code.
+Training data and a single in-repo call site go stale; if Context7 is unavailable, say
+what you could not check rather than falling back to memory silently.**
+
+This is not box-ticking. Any project that pins recent majors — e.g. a UI framework,
+a state library, a desktop runtime, or a web framework on its latest major — is pinning
+APIs that have moved past most training cutoffs. Stale recall on a version-sensitive API
+is the exact failure this prevents.
+
+## The rule extends to WEB-PLATFORM APIs
+
+**A web-platform API ships in no `package.json`, so nothing about it triggers the rule
+above — and that gap has caused production outages.** The obligation is the same: before
+you call a browser/runtime API whose contract depends on *when* or *in what order* you
+call it, read its current specification, not your recall of it.
+
+Trigger on any API where the contract is timing- or ordering-dependent rather than
+purely signature-shaped:
+
+- WebRTC — `RTCRtpReceiver.transform` / `RTCRtpSender.transform`, `RTCRtpScriptTransform`,
+  `createEncodedStreams`, `setRemoteDescription` / `createAnswer` ordering
+- Media — `getUserMedia` / `getDisplayMedia` constraint semantics, `AudioWorklet`
+  registration order, track `stop()` / `replaceTrack` lifecycle
+- Storage/lifecycle — IndexedDB durability, `sessionStorage` vs `localStorage` scope,
+  `visibilitychange` / `pagehide` ordering, `structuredClone` transferables
+- Electron main/preload — `safeStorage` backing availability, `session` handler
+  registration order relative to window creation
+
+**The mechanism differs from Context7.** Context7 indexes libraries; the web platform is
+not a library. Use **MDN or the relevant W3C/WHATWG spec** from a cited public source supplied by the caller, and quote the
+sentence that carries the guarantee into the plan, the PR body, or the rules file.
+
+> **Rely on what the spec states, not on what an engine tolerates.** An engine can stop
+> tolerating undocumented behavior in any release, and feature detection will not notice:
+> an attribute can still exist and an assignment still not throw while the behavior is
+> gone. For example, MDN gives a WebRTC receiver transform its first-frame guarantee only
+> when it is attached at receiver creation; attaching it later relies on tolerance.
+
+When a platform contract you depend on is *not* expressible as a signature, record it in
+a platform-behavior register in the repo's frontend rules file (e.g. under
+`.claude/rules/`) so a future engine bump has something to check against.
+
+## When it triggers (judgment criteria)
+
+Trigger when the work will **call, configure, or upgrade** a third-party dependency's
+API / CLI / config surface. The trigger is the **API surface you touch**, not whether
+the issue text names the library:
+
+- Affected media/realtime area → the libraries that area imports (e.g. a media server library, a socket library, a message bus client, a Redis client) — even if unnamed.
+- Affected desktop area → the libraries that area imports (e.g. Electron, React, a state library, the bundler, the updater, WebCrypto).
+- Affected admin/web UI area → React, Vite, and that UI's own dependencies.
+- Affected backend area → the web framework (e.g. Gin), the Go stdlib `crypto/*`, pgx, go-redis.
+- Any dependency **bump** (`area: deps`) → fetch the new version's migration/changelog.
+
+**Skip only when** ALL hold: pure internal/business logic with no third-party API
+surface; OR trivial language-stdlib use; OR you are literally renaming/moving existing
+calls with zero behavior change. When unsure, fetch — it is cheap.
+
+## How (Context7 MCP — repo-portable)
+
+The caller dispatches the `researcher` role per [Native dispatch](lifecycle-agent-dispatch.md#native-dispatch),
+with the public library name, version and API question. Never include secrets, credentials or
+repository contents in the question; strip them before dispatch. Keep repository inspection with
+the caller.
+
+1. The researcher resolves the library with the Context7 `resolve-library-id` operation.
+2. It queries the pinned version's documentation with `query-docs`.
+3. It returns the library ID, version and cited documentation URL, and names any gap
+   or version mismatch. The caller supplies the citations to the roles that need them.
+   If the researcher cannot reach Context7, record the failed lookup in the plan and
+   continue. Never build a shell command from a library name or question.
+
+Record what you fetched: add the resolved library-id + doc URL to the issue's
+`## References` (issue-creation) or note it in the plan / task notes (dev-lifecycle).
+
+## Rationalizations — all of these mean "fetch the docs anyway"
+
+| Excuse (seen in baseline testing) | Reality |
+|---|---|
+| "The existing call site in the repo shows the API." | One in-repo call site can be version-locked to an older pattern. It shows ONE usage, not the current contract, bounds, or footguns. Confirm against current docs. |
+| "It's a quick / one-liner / 10-minute job." | Size ≠ safety. The one-liner APIs (`flashFrame` per-platform behavior, a persist-middleware option signature) are exactly where stale memory bites. |
+| "I'll fetch the docs later, before I commit." | "Later" is the deferral that never fires under pressure. Fetch BEFORE you design / write the dependency code. |
+| "I already know this API." | The org rule is explicit: use Context7 *even when you think you know* — your training data may predate the pinned version. |
+| "The library isn't named in the issue." | The trigger is the file surface / API you touch, not the issue's wording. |
+| "Context7 tools aren't loaded." | Dispatch the researcher. If it cannot reach Context7 either, record the failed lookup and continue. |
+
+## Red flags — STOP and fetch
+
+- About to write code against a dependency API having read only an in-repo call site.
+- Telling yourself the change is too small / too familiar to need docs.
+- Planning to "verify the API later."
+- Designing an approach around an API signature you recalled from memory.

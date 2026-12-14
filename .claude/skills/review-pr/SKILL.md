@@ -1,4 +1,6 @@
 ---
+# Repository variant, kept on purpose: it is pinned to this repository, reads review agents
+# from the trusted base commit, and has offline contract tests. Do not re-sync it from Agentic-Dev-Tooling.
 name: review-pr
 description: Comprehensive PR review checking security, tests, quality, and conventions
 argument-hint: "[pr-number or target PR URL]"
