@@ -11,7 +11,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOOK="$HERE/detect-secrets.sh"
 fail=0; pass=0
-check() { if eval "$2"; then pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
+check() { local name="$1" cond="$2"; if eval "$cond"; then pass=$((pass+1)); else echo "FAIL: $name"; fail=$((fail+1)); fi; }
 
 # run <json-prompt> -> captures combined output in $OUT, exit code in $RC
 # shellcheck disable=SC2034 # OUT/RC are read by the eval'd check expressions
@@ -70,4 +70,4 @@ run "$(printf '{"prompt":"please set it to %s before deploying"}' "$URL9")"
 check "mid-sentence credential URI blocks"          '[ "$RC" -eq 2 ]'
 
 echo "── ${pass} passed, ${fail} failed"
-[ "$fail" -eq 0 ]
+[[ "$fail" -eq 0 ]]

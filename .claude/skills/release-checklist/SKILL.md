@@ -47,6 +47,8 @@ case "${RC_ENT%% *}" in
   *) echo "FATAL: the default-branch .claude/repo-config.json is not a regular file" >&2; return 1 2>/dev/null || exit 1 ;;
 esac
 DEFAULT_BRANCH="${RC_REF#refs/remotes/origin/}"
+RC_FILE="$(mktemp)"   # rc_get now reads the default branch's config
+if [ -n "$RC_TRUSTED_CFG" ]; then printf '%s' "$RC_TRUSTED_CFG" > "$RC_FILE"; else rm -f "$RC_FILE"; fi   # absent config: rc_get's [ -f ] guard returns the defaults
 FRONTEND_DIR="$(rc_get '.release.frontend_dir' 'frontend')"     # e.g. apps/desktop
 BACKEND_DIR="$(rc_get '.release.backend_dir' 'backend')"         # e.g. services/api
 TAG_PREFIX="$(rc_get '.release.tag_prefix' 'v')"                 # e.g. v, or app-v

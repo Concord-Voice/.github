@@ -19,6 +19,8 @@ This file ships with **no concrete entries** — it is the template. Add one per
 
 > **Scope rule.** A customization belongs in the repo whose specifics it encodes, not in a shared copy of this file. If the patch only makes sense because it knows a particular repo's hook patterns, protected paths, or scripts, it stays with that repo — a repo that does not wire those hooks would be re-applying a modification it cannot use. Only genuinely repo-independent patches belong in a copy that several repos share.
 
+> **No guard bypasses.** Never patch a plugin-cache skill to get past a guard hook. `commit-commands:clean_gone` calls `git branch -D`, which `destructive-commands.sh` blocks; the user runs or approves that step.
+
 ## Re-applying after a plugin upgrade
 
 1. Run any smoke tests listed in the Active customizations entries for your repo — if a test fails/WARNs and the relevant plugin IS installed, the corresponding modification was wiped.
