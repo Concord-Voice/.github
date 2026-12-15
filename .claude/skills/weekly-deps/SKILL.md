@@ -76,7 +76,7 @@ case "${RC_ENT%% *}" in
   *) echo "FATAL: the default-branch .claude/repo-config.json is not a regular file" >&2; return 1 2>/dev/null || exit 1 ;;
 esac
 DEFAULT_BRANCH="${RC_REF#refs/remotes/origin/}"
-RC_FILE="$(mktemp)"   # rc_get now reads the default branch's config
+if [ -n "${RC_OWN:-}" ]; then rm -f "$RC_OWN"; fi; RC_FILE="$(mktemp)"; RC_OWN="$RC_FILE"; trap 'rm -f "$RC_OWN"' EXIT   # rc_get reads the default branch's config; the copy is removed when this shell exits
 if [ -n "$RC_TRUSTED_CFG" ]; then printf '%s' "$RC_TRUSTED_CFG" > "$RC_FILE"; else rm -f "$RC_FILE"; fi   # absent config: rc_get's [ -f ] guard returns the defaults
 
 # Pinned ecosystem set (OPTIONAL). Empty → auto-detect from live PR diffs in Phase 1.5.
@@ -121,7 +121,7 @@ Group the union by `.repository.nameWithOwner`. Search returns only the fields l
 **3. Config is loaded per repository, from its default branch.** The helper (`rc_get`, `rc_has`) is loaded once, as above, from the current repository. Each repository's config comes from the API, which serves the default branch, so a PR branch cannot supply it:
 
 ```bash
-RC_FILE="$(mktemp)"   # rc_get reads $RC_FILE; one file per repository
+RC_FILE="${RC_OWN:-$(mktemp)}"; RC_OWN="$RC_FILE"; trap 'rm -f "$RC_OWN"' EXIT   # reuses the Phase 0 copy (one file per call, overwritten per repository); removed on exit
 CONFIG_STATE=ok       # reset for every repository; only the lines below may change it
 if ! ERR="$(gh api "repos/$OWNER_REPO/contents/.claude/repo-config.json" -H 'Accept: application/vnd.github.raw' 2>&1 >"$RC_FILE")"; then
   case "$ERR" in
