@@ -27,7 +27,7 @@ if ! command -v jq >/dev/null 2>&1 || ! command -v realpath >/dev/null 2>&1; the
 fi
 
 REPO_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
-if [ -z "$REPO_ROOT" ] || [ ! -d "$REPO_ROOT" ]; then
+if [[ -z "$REPO_ROOT" ]] || [[ ! -d "$REPO_ROOT" ]]; then
     echo "BLOCKED: Failed to resolve the repository root. Failing closed." >&2
     exit 2
 fi
@@ -99,7 +99,7 @@ ENTRIES=$(printf '%s' "$INPUT" | jq -r --arg m "$FIELD_MODE" '
     | $m + "\t" + .
 ')
 
-if [ -n "$PATCH_COMMAND" ]; then
+if [[ -n "$PATCH_COMMAND" ]]; then
     if [[ "$PATCH_COMMAND" != '*** Begin Patch'* || "$PATCH_COMMAND" != *'*** End Patch' ]]; then
         fail_parse
     fi
