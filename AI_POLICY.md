@@ -52,7 +52,7 @@ We treat an AI agent like an outside contractor: it gets the least access it nee
 | High | Pushing code, opening issues or PRs, changing CI | The developer approves explicitly |
 | Critical | Rewriting history, deleting work, reading credential stores | Blocked, or explicit approval plus review |
 
-Our shared agent settings deny destructive commands, such as force pushes, hard resets and recursive deletes. They also block reads of credential stores and secret files. A developer can always stop an agent, and git can undo every file it changes.
+Our shared agent hooks block destructive commands, such as force pushes, hard resets and recursive deletes. Our shared agent settings deny reads of credential stores, and a hook blocks reads of secret files. A developer can always stop an agent, and git can undo every file it changes.
 
 ## Tool integrations (MCP servers)
 

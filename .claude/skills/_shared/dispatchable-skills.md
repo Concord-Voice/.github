@@ -4,13 +4,21 @@ This file is the single source of truth for skills that `/issue-creation`, `/pr-
 
 **Dispatch authorization is mode-dependent** (modes are defined by the autonomy-framework design, Component D; that spec lives in the repo that owns autonomy policy and may not be present in every consumer repo):
 
-- **In-the-Loop mode:** dispatches at gated phases (2, 5, 7, 9) require approval; auto-dispatch elsewhere (1, 3, 4, 6, 8)
-- **On-the-Loop mode:** dispatches at gated phases (5, 9) require approval; auto-dispatch elsewhere
+- **In-the-Loop mode:** dispatches at gated phases (2, 5, 7, 9) require approval; auto-dispatch elsewhere (1, 3, 4, 6, 8). Gates the *shared-state visibility* boundaries.
+- **On-the-Loop mode:** dispatches at gated phases (2, 8, 9) require approval; auto-dispatch elsewhere (1, 3, 4, 5, 6, 7). Gates the *judgment* boundaries — the design going in and the review outcome coming out.
 - **Automated End-to-End mode:** full dispatch authority per the mode's gate matrix (only the Phase 9 merge gate remains)
 
-> The five-mode framework (Hand-Held / Careful / Trusted / Weekly Deps / Overnight) was consolidated to these three on 2026-06-20. See [`/dev-lifecycle` SKILL.md](../dev-lifecycle/SKILL.md) Phase 1.5 for the canonical matrix and the deprecated-alias mapping.
+> See [`/dev-lifecycle` SKILL.md](../dev-lifecycle/SKILL.md) Phase 1.5 for the canonical matrix and the alias mapping for older mode names.
 
 > **Content status:** Each entry follows a 4-axis structure: Trigger / Use case / Example / Mode interaction. Always-dispatch entries omit the Trigger axis (they fire unconditionally subject to mode authorization). New entries require Repo Admin approval — see "Adding a new skill to the catalog" at the bottom of this file.
+
+## Agent-model boundary
+
+This catalog selects skills; it never selects a subagent model. Agent-dispatching skills use the
+named profiles from `lifecycle-agent-dispatch.md` or `pr-review-agent-dispatch.md`, and dispatch
+without a `model` override. Cross-vendor profile generation follows
+[`model-equivalence.md`](model-equivalence.md), including the Codex-only `gpt-6-sol`
+assignment for `red-team`; the source agent pins remain unchanged.
 
 ## Dynamic skill scoping (mandatory)
 
@@ -24,7 +32,7 @@ Every ingesting skill (`/issue-creation`, `/pr-creation`, `/dev-lifecycle`, `/en
 2. **Evaluate triggers.** For each catalog entry whose phase matches the current phase, test its `**Trigger:**` axes (Keywords / Labels / File paths / Other) against the signature, case-insensitively. Always-dispatch entries match unconditionally.
 3. **Dispatch every match — mandatory.** A matched skill is *required*. The mode controls only the *timing of the gate*: a gated phase pauses for approval **before** running the matched skill; it does **not** drop the skill from the required set. This supersedes any older "evaluate triggers / skip silently" phrasing — a matched candidate is never silently skipped.
 4. **Emit a visibility line** so dispatch is auditable: `Scoped skills (Phase N): [<skill> — matched on <trigger>; …]`.
-5. **No silent skip.** If a matched skill is intentionally withheld, log the reason: `withheld: <skill> — <mode-gate pending | billed: awaiting preapproval | unknown-skill WARN>`. The unknown-skill case reuses the catalog-dispatch-resilience rule at the bottom of this file.
+5. **No silent skip.** If a matched skill is intentionally withheld, log the reason: `withheld: <skill> — <mode-gate pending | billed: awaiting preapproval | awaiting research consent | unknown-skill WARN>`. The unknown-skill case reuses the catalog-dispatch-resilience rule at the bottom of this file. (`awaiting research consent` is the `/deep-research` supervised-mode ASK — distinct from `mode-gate pending`, which is a shared-state visibility gate; deep-research gates the token/context-spend axis instead.)
 
 Billed/cloud-cost skills (§ Billed / cloud-cost skills) are never auto-dispatched — they require explicit user preapproval in every mode. Design-class skills (§ Design-class sequencing) run *before* `/superpowers:brainstorming` within a phase's scoped set.
 
@@ -64,7 +72,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Produce a structured ADR (Architecture Decision Record) for a non-trivial technology or design choice, with context, options considered, decision, and consequences. Use when the issue's resolution path requires committing to one of multiple credible technical alternatives.
 
-**Example:** ADR-0002 "Actions-as-SoT deploys" — exactly this skill's shape: context, alternatives considered, decision, and consequences for the infrastructure choice of "GitHub Actions as the source of truth for production deploys." An ADR catalog under `docs/adr/` (in repos that keep one) shows the established ADR pattern.
+**Example (hypothetical):** an ADR choosing CI as the source of truth for production deploys — exactly this skill's shape: context, alternatives considered, decision, and consequences. An ADR catalog under `docs/adr/` (in repos that keep one) shows the established ADR pattern.
 
 **Mode interaction:** Auto-dispatch in all modes (Phase 1 is ungated in every mode under the consolidated matrix). Architecture decisions warrant explicit buy-in, but that gate lives at the Phase 2 PLAN boundary (gated in In-the-Loop), not at understand-time; the ADR is surfaced via the Phase 1 visibility line.
 
@@ -85,13 +93,17 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Trigger:**
 - **Keywords in body/title:** `"research"`, `"compare options"`, `"prior art"`, `"survey"`, `"investigate approaches"`
-- **Other:** the issue requires multi-source external research before a design can be committed
+- **Other:** the issue requires multi-source external research before a design can be committed; OR the user is in a multi-tiered Q&A research dive (layered follow-up questions on an external-fact topic).
 
-**Use case:** Fan-out web research that adversarially verifies claims and synthesizes a cited report. Use at understand-time when the issue's resolution depends on external facts (library comparisons, standards, prior art) rather than codebase knowledge.
+**Use case:** Fan-out web research that adversarially verifies claims and synthesizes a cited report. Use at understand-time when the issue's resolution depends on external facts (library comparisons, standards, prior art) rather than codebase knowledge. Dispatched via the **Workflow tool** (`name: deep-research`) — it runs as a background dynamic workflow, not an inline subagent.
 
 **Example (hypothetical):** Choosing between two WebRTC simulcast strategies — `/deep-research` gathers and cross-checks sources before `/engineering:architecture` writes the ADR.
 
-**Mode interaction:** Auto-dispatch in all modes (Phase 1 is ungated). NOT `billed` (runs locally), but **token-heavy** — surface a cost estimate before dispatching (a cost caution, not a phase gate).
+**Mode interaction (mode-conditional — this entry is the EXCEPTION to "dispatch every match"; the supervised-mode ASK overrides phase-ungating, like the `billed` preapproval gate):**
+- **Automated End-to-End → REQUIRED, automatic.** Auto-dispatch when triggered. No human is present to answer clarifying questions, so an autonomous deep-research pass substitutes for the Q&A a supervised session would get. Surface the cost estimate, then run.
+- **In-the-Loop / On-the-Loop → opportunistic + ASK FIRST.** When the trigger fires — especially a multi-tiered Q&A research dive — OFFER deep-research with a one-line cost/scope estimate and **WAIT for an explicit go-ahead before dispatching.** Offer to narrow scope (which sub-questions to research) given the user is mid-Q&A.
+- **The gated axis is token/context spend, NOT shared state.** "Phase 1 is ungated" governs *phase progression*, not authorization to launch a token-heavy fan-out; a read-only research workflow still spends a large budget. "NOT `billed` / runs locally" does **not** remove the consent requirement — the cost being gated is tokens and context, not dollars. A cost caution is necessary but **NOT sufficient** in supervised modes: obtain an explicit yes/no. Obvious research intent (`"compare options"`, an active Q&A) is **not** a substitute for that authorization.
+- **Default fail-closed to ASK** when the mode is ambiguous or unset.
 
 ## Phase 2: PLAN
 
@@ -99,7 +111,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Refine an idea into a written design spec through structured dialogue: explore project context, ask clarifying questions, propose alternatives, present a design, get user approval, write the spec to `docs/superpowers/specs/`. Mandatory before any creative work. **Runs as the synthesis sweep** — after any matched `design-class` skill (architecture, system design, frontend design, diagnosis) produces its artifact, brainstorming integrates those artifacts into the spec rather than being the sole design step (see § Design-class sequencing).
 
-**Example:** This catalog content's spec (`docs/superpowers/specs/2026-05-22-1139-skill-catalog-content-design.md`, in the repo that owns it) was produced by this skill.
+**Example (hypothetical):** a spec such as `docs/superpowers/specs/<date>-<N>-<topic>-design.md` is produced by this skill.
 
 **Mode interaction:** Always-dispatch at Phase 2 when no `*-NNN-*-design.md` spec exists for the issue. Mode controls whether the brainstorming output's gate (HARD-GATE on design approval) waits for explicit user reply or accepts inline approval from prior context. In-the-Loop: waits explicitly. On-the-Loop / Automated End-to-End: accepts pre-approved synthesis if design was just confirmed.
 
@@ -107,7 +119,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Produce an executable task-by-task plan from an approved spec, saved to `docs/superpowers/plans/`. Plan contains actual content (file paths, code snippets, commands) — no placeholders. Required input for `/superpowers:subagent-driven-development` or `/superpowers:executing-plans`.
 
-**Example:** The plan `docs/superpowers/plans/2026-05-22-1139-skill-catalog-content.md` (in the repo that owns it) was produced by this skill.
+**Example (hypothetical):** a plan such as `docs/superpowers/plans/<date>-<N>-<topic>.md` is produced by this skill.
 
 **Mode interaction:** Always-dispatch at Phase 2 after brainstorming produces a spec (or when the spec already exists). Read-only of the spec; write-only of the plan file.
 
@@ -137,7 +149,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Design multi-service systems and architectures — API contracts, data modeling, service boundaries, failure-mode handling. Use when the work crosses service boundaries or introduces persistence.
 
-**Example:** The autonomy framework spec (`2026-05-21-1109-autonomy-framework-design.md`) is a multi-component system design across hooks, skills, and CLI surfaces — exactly this skill's shape.
+**Example (hypothetical):** a spec like `<date>-<N>-autonomy-framework-design.md` that is a multi-component system design across hooks, skills, and CLI surfaces — exactly this skill's shape.
 
 **Mode interaction:** Gated in In-the-Loop. Auto-dispatch in On-the-Loop / Automated End-to-End when triggers fire. Often co-dispatched with `/superpowers:brainstorming` (architecture-led brainstorm).
 
@@ -150,7 +162,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Explore a product idea, problem space, or strategic question with a thinking-partner — an alternative to engineering `/superpowers:brainstorming` when the question is "what should we build" rather than "how should we build it".
 
-**Example (hypothetical):** Brainstorming what monetization tier structure makes sense before any engineering work begins on the licensing-authority service.
+**Example (hypothetical):** Brainstorming what monetization tier structure makes sense before any engineering work begins on a new monetization surface.
 
 **Mode interaction:** Gated in In-the-Loop. Auto in On-the-Loop / Automated End-to-End. Distinct from `/superpowers:brainstorming`, which terminates in an engineering spec; this skill terminates in product direction.
 
@@ -251,7 +263,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Use case:** Author or substantially revise documentation as a first-class deliverable. Directly serves the docs-in-PR invariant — when a change needs a doc written or updated, this skill writes it *in the PR* rather than deferring it. Pairs with `/anthropic-skills:doc-coauthoring` for structured long-form docs.
 
-**Example (hypothetical):** A PR that adds a new env var also needs `deploy.env.example` + a runbook note; this skill produces them in-PR.
+**Example (hypothetical):** A PR that adds a new env var also needs an entry in the declared-schema env example file + a runbook note; this skill produces them in-PR.
 
 **Mode interaction:** Gated in In-the-Loop. Auto in On-the-Loop / Automated End-to-End when triggers fire.
 
@@ -267,15 +279,87 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Mode interaction:** Gated in In-the-Loop. Auto in On-the-Loop / Automated End-to-End when triggers fire.
 
+### `/cloudflare:wrangler` (candidate)
+
+**Trigger:**
+- **File paths in diff:** `src/frontend/functions/**` (adjust to your layout), `**/wrangler.toml`, `<your SPA deploy script>` (adjust to your layout), any Cloudflare Worker source
+- **Keywords:** `cloudflare`, `wrangler`, `pages`, `worker`, `kv namespace`
+
+**Use case:** Current Wrangler CLI/config contract for Pages and Workers work — your deploy CLI reference whenever the repo's static/edge deploy relies on Cloudflare Pages or Workers. The `--cwd` discovery foot-gun is a known source of silent Function drops.
+
+**Example:** A change to the `/assets/*` caching Function — fetch the current Pages Functions + wrangler contract before editing.
+
+**Mode interaction:** Auto-dispatch when triggers fire (subject to the phase gate).
+
+### `/cloudflare:workers-best-practices` (candidate)
+
+**Trigger:**
+- **File paths in diff:** Cloudflare Worker source (`**/worker*.{js,ts}`, `src/frontend/functions/**` — adjust to your layout)
+- **Keywords:** `worker`, `durable object`, `edge`, `cf pages function`
+
+**Use case:** Edge-runtime idioms and limits for Worker code — request lifecycle, caching semantics, what does not exist at the edge.
+
+**Example:** Adding a route to the invite-landing Worker.
+
+**Mode interaction:** Auto-dispatch when triggers fire.
+
+### `/resend:resend` (candidate)
+
+**Trigger:**
+- **File paths in diff:** `**/email/**`, `**/mail*.go`, SMTP/`RESEND_*` config surfaces
+- **Keywords:** `email`, `smtp`, `resend`, `verification email`, `password reset email`
+
+**Use case:** Current Resend API contract — your email provider reference whenever the repo's transactional mail runs through Resend (e.g. an `RESEND_API_KEY` provisioned via a secrets manager); its API is past most training cutoffs.
+
+**Example:** Changing the account-verification mail template or send path.
+
+**Mode interaction:** Auto-dispatch when triggers fire.
+
+### `/resend:email-best-practices` (candidate)
+
+**Trigger:**
+- **Keywords:** `deliverability`, `spam`, `dmarc`, `spf`, `dkim`, `email template`, `bounce`
+- **Other:** the change alters what an outbound email contains or when it is sent
+
+**Use case:** Deliverability and template discipline — the failure mode is silent (mail lands in spam), so it is worth front-loading rather than discovering from user reports.
+
+**Example:** Adding a new notification email class.
+
+**Mode interaction:** Auto-dispatch when triggers fire.
+
+### `/design:design-system` (candidate · design-class)
+
+**Trigger:**
+- **File paths in diff:** `src/frontend/styles/**` (adjust to your layout), any `*.css` introducing a new custom property
+- **Keywords:** `design token`, `theme`, `color scheme`, `typography scale`, `design system`
+
+**Use case:** Token/system-level design work — a repo's design tokens. When the repo maintains many theme blocks (multiple schemes x dark/light), a new token must resolve in ALL of them, which is a systems problem, not a component problem.
+
+**Example:** Introducing a semantic color token for a new surface class.
+
+**Mode interaction:** Auto-dispatch when triggers fire. Runs BEFORE `/superpowers:brainstorming` per design-class sequencing.
+
 ## Phase 3: EXECUTE
 
 ### `/superpowers:subagent-driven-development` OR `/superpowers:executing-plans` (always-dispatch, per the Implementation Approach selected at Phase 1.5)
 
-**Use case:** Execute an approved plan task-by-task. Under `Inline`, `executing-plans` runs the whole plan in-session with batch checkpoints (lower cost, less isolation). Under `Subagent Driven`, `subagent-driven-development` dispatches a fresh subagent per task with two-stage review (high isolation, higher token cost). Under `Dynamic` (#1420), `executing-plans` is the session spine and the orchestrator decides inline-vs-subagent **per task** against the D1–D5 criteria in `/dev-lifecycle` Phase 3, sized by the tier profile's batch axis (`_shared/model-capability-tiers.md`); subagent-decided tasks follow the `subagent-driven-development` per-task contract, and every decision emits an auditable visibility line. On the `generic` tier, Dynamic degrades to a plan-time static split.
+**Use case:** Execute an approved plan task-by-task. Under `Inline`, `executing-plans` runs the whole plan in-session with batch checkpoints (lower cost, less isolation). Under `Subagent Driven`, `subagent-driven-development` dispatches a fresh subagent per task with two-stage review (high isolation, higher token cost). Under `Dynamic`, `executing-plans` is the session spine and the orchestrator decides inline-vs-subagent **per task** against the D1–D5 criteria in `/dev-lifecycle` Phase 3, in batches of 2–3 tasks (`/dev-lifecycle` § No model gate); subagent-decided tasks follow the `subagent-driven-development` per-task contract, and every decision emits an auditable visibility line.
 
 **Example:** A docs-only issue's execution went inline via `/superpowers:executing-plans` because Phase 1.5 selected `Inline` for that lift.
 
-**Mode interaction:** Always-dispatch at Phase 3 once a plan exists. All modes auto-progress through plan completion — Phase 3 is ungated in every mode under the consolidated matrix (the former `Hand-Held` per-task gate was retired on 2026-06-20). The Phase 1.5 Implementation Approach (with tier-aware defaults per `_shared/model-capability-tiers.md`) determines which skill(s) fire and at what granularity. Tier never alters the gate matrix (see the tier catalog's "Invariants tiers may not alter").
+**Mode interaction:** Always-dispatch at Phase 3 once a plan exists. All modes auto-progress through plan completion — Phase 3 is ungated in every mode. The Phase 1.5 Implementation Approach (default: Dynamic at nontrivial scope, Inline for trivial — see `/dev-lifecycle` § No model gate) determines which skill(s) fire and at what granularity.
+
+### `/reproduce-then-fix` (candidate, per-task — defect repair)
+
+**Trigger:**
+- **Task shape:** a plan task whose work is "find why this broken behavior happens and stop it," rather than "build the thing the spec describes"
+- **Signal, not test:** the issue carrying `type: bug` is suggestive but not decisive — a `type: bug` issue often contains construction tasks (a missing guard, a new validation), and an enhancement issue can contain one genuine defect-repair task
+
+**Use case:** Test-first defect repair. Writes a failing reproduction test, proves it is not vacuous against a seven-mode checklist plus a positive control, commits it, then iterates hypothesis → fix → green inside a bounded 5-iteration budget. Dispatched **per task**, so one issue may route one task through it and execute the others normally.
+
+**Example:** A three-task plan where Task 2 is "the pin endpoint returns 500 on a revoked key, it should return 410." Task 2 dispatches `/reproduce-then-fix`; Tasks 1 and 3 execute normally.
+
+**Mode interaction:** Auto-dispatch in all modes (Phase 3 is ungated). The skill inherits this session's autonomy mode: its Step 1.4 non-vacuity gate prompts the developer in `In-the-Loop` and is discharged by evidence in `On-the-Loop` / `Automated End-to-End`. The gate itself is never skipped — an incomplete vacuity checklist stops the run in every mode. Escalation on budget exhaustion is E4 evidence per [`lifecycle-agent-dispatch.md`](lifecycle-agent-dispatch.md).
 
 ### `/superpowers:test-driven-development` (candidate)
 
@@ -308,6 +392,30 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 **Use case:** Same as the Phase 2 entry — execution-time fallback when a new component emerges that the plan didn't anticipate at Phase 2. See the Phase 2 entry for full triggers and examples.
 
 **Mode interaction:** Auto-dispatch in all modes (Phase 3 is ungated); a mid-execution design dispatch is surfaced via the Phase 3 visibility line so the developer can confirm the change is in scope.
+
+### `/superpowers:dispatching-parallel-agents` (candidate)
+
+**Trigger:**
+- **Other:** the plan (or one task) is a wide independent sweep — the D6 breadth rung — or two or more plan tasks are dispatched in parallel
+
+**Use case:** Discipline for fanning work out across agents: prompt shape, isolation, and how to review returns. Directly governs the named-agent fan-out in `lifecycle-agent-dispatch.md` Phase 3.
+
+**Example:** A migration touching 30 call sites, split across parallel `@backend-developer` dispatches.
+
+**Mode interaction:** Auto-dispatch when D1/D6 selects a parallel or Workflow path.
+
+### `/operations:runbook` (candidate)
+
+**Trigger:**
+- **File paths in diff:** `infrastructure/**`, `.github/workflows/**`, `docker-compose*.yml`, `services/*/Dockerfile`
+- **Labels:** `area: ops`, `area: ci-cd`
+- **Other:** the change introduces an operator-facing procedure (activation, rollback, refresh, incident response)
+
+**Use case:** Authoring an operator runbook. Ship runbooks WITH infra changes (e.g. under `docs/runbooks/`); this skill supplies the structure so a procedure written under deadline is still followable at 3am.
+
+**Example:** A new guarded activation sequence needs its rollback procedure documented.
+
+**Mode interaction:** Auto-dispatch when triggers fire.
 
 ## Phase 4: VALIDATE
 
@@ -379,6 +487,28 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 **Mode interaction:** Auto-dispatch in all modes when triggers fire (Phase 4 is ungated under the consolidated matrix).
 
+### `/sonarqube:sonar-quality-gate` (candidate)
+
+**Trigger:**
+- **Other:** always, once a PR exists; before a PR, whenever the branch is ready for validation
+
+**Use case:** Reads the SonarCloud Quality Gate directly via MCP. The QG is a MANDATORY merge gate; `/verify-quality-gate` runs the local check set, this reads the authoritative server verdict.
+
+**Example:** Confirming the >=80% new-code condition before flipping ready.
+
+**Mode interaction:** Auto-dispatch (Phase 4 is ungated).
+
+### `/sonarqube:sonar-coverage` (candidate)
+
+**Trigger:**
+- **Other:** new-code coverage is below the 80% gate, or the diff adds a source file with no matching test file
+
+**Use case:** Identifies the exact uncovered lines rather than guessing. The >=80% new-code condition is the most common Phase-4 failure; pair with `@test-writer` to close the gap.
+
+**Example:** A new Go handler lands at 62% new-code coverage.
+
+**Mode interaction:** Auto-dispatch when the gate is red.
+
 ## Phase 5: COMMIT+DRAFT PR
 
 ### `/commit-commands:commit-push-pr` (always-dispatch when mode authorizes)
@@ -401,7 +531,7 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 
 ### `/ci-status` (always-dispatch)
 
-**Use case:** Poll the CI check status for the open PR, summarize pass/fail/pending, suggest remediation when something fails, and offer to mark Ready when green. Optionally loop via `/loop 2m /ci-status <PR>` for hands-off polling.
+**Use case:** Poll the CI check status for the open PR, summarize pass/fail/pending, suggest remediation when something fails, and offer to mark Ready when green. Waiting is native: when checks are pending, arm a background Bash wait that exits once nothing is pending and let the harness re-invoke the session. `/loop 2m /ci-status <PR>` is the fallback when that wait cannot be armed, not the default.
 
 **Example:** Every Phase 6 invocation. For a pure-docs PR the relevant checks are pre-commit hooks (already passed locally), Semgrep SAST (no-op for `.md`), and the static-analysis gate (filters non-source files).
 
@@ -425,11 +555,11 @@ Catalog entries tagged **`design-class`** build out a design or plan (architectu
 - **Keywords in body/title:** none — fires on CI signal, not text
 - **Other:** CI test failure that maps to a reproducible bug (failing test names a specific code path; not an infrastructure flake)
 
-**Use case:** Test-first bug fixing — write a failing reproduction test first, then iterate hypothesis → fix → green inside a bounded retry budget. Replaces ad-hoc Phase 6 debug-and-patch when CI surfaces a real bug introduced by the PR.
+**Use case:** Test-first bug fixing — write a failing reproduction test first, then iterate hypothesis → fix → green inside a bounded retry budget. Replaces ad-hoc Phase 6 debug-and-patch when CI surfaces a real bug introduced by the PR. Same skill and same discipline as the Phase 3 entry; the difference is only that CI, rather than the plan, identified the defect.
 
 **Example (hypothetical):** CI reports `TestUserCreate_DuplicateEmail` failing on the PR. `/reproduce-then-fix` runs the failing test locally to confirm reproduction, then iterates fix candidates until the test passes. The reproduction test ensures the fix actually closes the bug class, not just a surface symptom.
 
-**Mode interaction:** Gated for entry into the reproduce-then-fix flow (it's a different lifecycle shape than `/dev-lifecycle`). Auto-progression once the reproduction test exists.
+**Mode interaction:** Auto-dispatch in all modes (Phase 6 is ungated). Because a PR already exists at Phase 6, the skill's Phase-3 handoff does not apply — it stops at the green fix commit and the lifecycle resumes at Phase 5 to push it, per the existing Phase 6 failure loop.
 
 ## Phase 7: READY
 
@@ -439,11 +569,11 @@ No skills dispatched — `gh pr ready` is a single command.
 
 ### `/enhanced-pr-review` (always-dispatch)
 
-**Use case:** Reconcile findings from whichever AI reviewers the repo has configured (e.g. Copilot, a static-analysis gate, Semgrep SAST, a release classifier) with project-specific subagent reviews (security-reviewer, code-reviewer, docs-reviewer, file-pattern specialists) into a unified triage table. Surfaces version-bump recommendations from a release classifier when present (high miss rate otherwise). Internally dispatches `/review-pr` for the subagent suite.
+**Use case:** Reconcile findings from whichever AI reviewers the repo has configured (e.g. Copilot, a static-analysis gate, Semgrep SAST, a release classifier) with project-specific subagent reviews (security-reviewer, red-team by its risk tier, code-reviewer by its Codex-conditional rule, docs-reviewer, file-pattern specialists) into a unified triage table. Surfaces version-bump recommendations from a release classifier when present (high miss rate otherwise). Internally dispatches `/review-pr` for the subagent suite.
 
 **Example:** Every Phase 8 invocation. See [`enhanced-pr-review` SKILL.md](../enhanced-pr-review/SKILL.md) for the full reconciliation logic.
 
-**Non-deferrable findings (per enhanced-pr-review §2.5.0):** documentation findings the PR makes stale, and any finding in a file the PR modifies (the no-rot rule), are categorically non-deferrable — Fix-in-PR. The only escape for a disproportionately large preexisting fix is a lockstep companion PR with explicit developer approval (§2.5.6), never a follow-up issue.
+**No deferrals (per enhanced-pr-review §2.5):** every finding is Fixed in this PR, Rejected-with-reason, or fixed now in a companion PR with explicit developer approval (§2.5.2). Never a follow-up issue.
 
 **Mode interaction:** Always-dispatch at Phase 8. The triage table presentation is read-only; the "apply fixes" sub-checkpoint auto-applies non-conflict findings in all modes (Phase 8 is ungated under the consolidated matrix). Conflicts (findings needing a human judgment call) always surface for an explicit decision regardless of mode, and the Phase 9 merge gate is the universal floor.
 
@@ -492,7 +622,7 @@ No skills dispatched — `gh pr ready` is a single command.
 - **File paths in diff:** the repo's auth/authz code, IPC/trust-boundary surfaces, origin/CORS gating, anything under `**/crypto/**` or matching encryption-related paths
 - **Other:** PR body names an auth/crypto/RBAC surface
 
-**Use case:** Run a security review of the pending branch changes against OWASP Top 10 / CWE Top 25 / the repo's security policy. Complements `/review-pr`'s `security-reviewer` subagent with a focused, branch-level pass when the diff is security-dense.
+**Use case:** Run a security review of the pending branch changes against OWASP Top 10 / CWE Top 25 / the repo's security policy. Complements `/review-pr`'s `security-reviewer` and `red-team` subagents with a focused, branch-level checklist pass when the diff is security-dense.
 
 **Example (hypothetical):** A PR touching a token-manager + the refresh-token rotation path — `/security-review` runs a dedicated pass before merge.
 
@@ -509,6 +639,29 @@ No skills dispatched — `gh pr ready` is a single command.
 **Example (hypothetical):** A <backend service> PR with new query-building logic — `/engineering:code-review` checks for parameterization and N+1 patterns.
 
 **Mode interaction:** Auto-dispatch in all modes when triggers fire (Phase 8 is ungated under the consolidated matrix).
+
+### `/sonarqube:sonar-fix-issue` (candidate)
+
+**Trigger:**
+- **Other:** SonarCloud reported new issues on this PR, or a finding needs a FALSE_POSITIVE transition
+
+**Use case:** Applies a Sonar finding's fix, and — critically — encodes the two-step `reopen` -> `falsepositive` transition SonarCloud's state machine requires for an ACCEPTED/RESOLVED issue. Aborting between those two calls leaves the finding open and regresses the Quality Gate. Every FP decision still requires an entry in `docs/ci/sonarqube-false-positive-register.md`.
+
+**Example:** A Go idiom flagged by a mis-calibrated rule needs an instance-level FP mark.
+
+**Mode interaction:** Auto-dispatch when Sonar findings are present. NEVER use it to suppress or tune a rule — AI-Code Assurance forbids rule-level suppression; instance-level FP only.
+
+### `/ponytail:ponytail-review` (candidate)
+
+**Trigger:**
+- **Other:** always, as the over-engineering lens on the diff
+- **Keywords in the diff:** a new abstraction with one implementation, a new config value that never varies, a new dependency, scaffolding for a future requirement
+
+**Use case:** Reviews the diff for over-engineering: code that did not need to exist, an abstraction with one caller, a dependency added for what a few lines would do. This is a DIFFERENT lens from `/simplify`, which refines code that should exist — ponytail asks whether it should exist at all. Complements `@scope-reviewer`, which applies the same lens against the issue's stated scope.
+
+**Example:** A PR adds a factory, an interface, and a config flag to support one call site.
+
+**Mode interaction:** Auto-dispatch at Phase 8. Advisory: its findings are recommendations, not blocking — a deliberate simplification refusal is a valid answer and should be recorded as such.
 
 ## Phase 9: MERGE-READY
 
@@ -528,6 +681,8 @@ No skills dispatched — `gh pr ready` is a single command.
 
 **Use case:** Draft GitHub release notes for a version tag by walking git log since the previous tag, grouping commits by Conventional Commit type, and cross-referencing closed issues. Includes a "Docs that may need updating" section.
 
+**Scope (load-bearing):** the release is `<previous-tag>..HEAD` — **everything merged to `main` since the last tag, not the diff of the PR that carried the version bump**. The bump rides on one PR, so a dispatch from that PR's context inherits its scope unless the range is set explicitly; pass `--since=<previous-tag>` and verify the printed range and commit count. The skill emits three artifacts from that one range (its Step 3.5): the complete draft release body; the `CHANGELOG.md` `###` detail bullets, which are the complete public record in `/ste-writing` flavored mode and are never capped; and the `CHANGELOG.md` version preamble, a 1–3 sentence summary in the project's brand voice, which is the ONLY zone an in-app post-update view renders where the app has one. `docs-writer` owns that two-voice split; neither pass may re-narrow scope.
+
 **Example (hypothetical):** Cutting a new milestone-completing version tag. Every published tag would go through this skill.
 
 **Mode interaction:** Gated in all modes. Release notes are an author-facing artifact — user reviews the draft before the tag is pushed.
@@ -540,7 +695,7 @@ No skills dispatched — `gh pr ready` is a single command.
 
 **Use case:** Pre-deploy checklist — verify env vars set, rollback plan documented, comms drafted, post-deploy verification steps known. Use when the PR's merge will trigger a production deploy.
 
-**Example (hypothetical):** A <backend service> PR that adds a new env var and consuming logic; the checklist verifies the provision-secrets workflow updates have landed before merge.
+**Example (hypothetical):** A <backend service> PR that adds a new env var and consuming logic; the checklist verifies the secret-provisioning workflow updates have landed before merge.
 
 **Mode interaction:** Gated in all modes (production-impact). The checklist is the developer's preflight; auto-progression after checklist completion only in On-the-Loop / Automated End-to-End.
 
@@ -548,13 +703,13 @@ No skills dispatched — `gh pr ready` is a single command.
 
 ### `/reproduce-then-fix`
 
-Replaces `/dev-lifecycle` for bug-fix entry. Test-first ordering: failing reproduction test before any production code change.
+**A Phase-3 sub-skill of `/dev-lifecycle`.** It is a **sub-skill of `/dev-lifecycle` Phase 3**, dispatched per defect-repair task — see the Phase 3 entry, which is canonical. `/dev-lifecycle` is now the entry point for every shape of work, and it never asks mid-run whether you would rather have started elsewhere.
 
-**Use case:** Bounded retry budget for the hypothesis → fix → green cycle. Produces its own draft PR and hands back to `/dev-lifecycle` from Phase 6 onward, so the bug-fix lifecycle still benefits from CI monitoring + bot review.
+**Use case:** Test-first ordering — a failing reproduction test, proven non-vacuous, committed before any production-code change; then a bounded hypothesis → fix → green cycle.
 
-**Example:** Any issue with label `type: bug` and a clear reproduction path. Started via `/reproduce-then-fix <issue#>` instead of `/dev-lifecycle`.
+**Direct invocation is still supported** for a one-line hotfix that does not want a full lifecycle: `/reproduce-then-fix <issue#>`. It stops at the green fix commit and hands to `/dev-lifecycle <issue#>`, whose detection resolves `branch + implementation commits + no PR` to **Phase 4: VALIDATE**. It does **not** open a PR in either entry mode — that was the old contract, and it skipped Phase 4's quality gate, coverage gate, count-drift probe, and pre-PR adversarial security pass for every bug fix routed through it.
 
-**Mode interaction:** Independent lifecycle, not gated by `/dev-lifecycle` modes. The reproduction-test discipline is structural — modes don't soften the "failing test first" rule.
+**Mode interaction:** Inherits the caller's Phase-1.5 autonomy contract rather than running an independent one. The failing-test-first ordering and the Step-1.4 non-vacuity gate are structural — no mode softens either; what the mode changes is whether Step 1.4 is discharged by a developer answer or by written evidence.
 
 ### `/weekly-deps`
 
@@ -564,7 +719,7 @@ Replaces `/dev-lifecycle` for batch dependabot PR handling.
 
 **Example:** Tuesday's batch of dependabot PRs, including periodic security-data refresh PRs from GitHub Actions bots.
 
-**Mode interaction:** Maps to `Automated End-to-End` mode (the former `Weekly Deps` mode folded into it on 2026-06-20). Auto end-to-end except for content flags (major-version bumps, framework changes, or unexpected surface-area expansion), which surface for developer review through `/weekly-deps`'s own risk-tier triage rather than a mode-matrix special case.
+**Mode interaction:** Maps to `Automated End-to-End` mode. Auto end-to-end except for content flags (major-version bumps, framework changes, or unexpected surface-area expansion), which surface for developer review through `/weekly-deps`'s own risk-tier triage rather than a mode-matrix special case.
 
 ### `/issue-creation`
 
@@ -626,9 +781,9 @@ The triggers below use the same file-path / label / keyword axes as the main cat
 - **File paths in diff:** paths matching the repo's encryption/crypto modules (e.g. `**/crypto/**`) or key-storage migrations
 - **Other:** the work touches key generation, wrapping, epoch rotation, or the encryption service
 
-**Use case:** Walk the repo's canonical encryption flow (new DM, channel rekey, encrypted message pinning, key revocation) and enumerate every file from key generation to persistence. Use at understand-time to confirm the mental model before editing crypto paths.
+**Use case:** Walk your product's core domain flows end to end — whichever paths the repo treats as canonical for its encryption model — and enumerate every file each one touches, from key generation to persistence. Use at understand-time to confirm the mental model before editing crypto paths.
 
-**Example (hypothetical):** Before a change to a DM key-epoch handling path, this skill confirms which files the epoch ledger touches.
+**Example (hypothetical):** Before a change to a key-epoch handling path, this skill confirms which files the epoch ledger touches.
 
 **Mode interaction:** Auto-dispatch in all modes (Phase 1 is ungated); read-only, which already justifies no gate.
 
@@ -642,7 +797,7 @@ The triggers below use the same file-path / label / keyword axes as the main cat
 
 **Example (hypothetical):** A new settings-panel component — `/scaffold-component` lays down the component + styles + test skeleton to convention.
 
-**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`, restored per #1387 after the #1391 sync regression).
+**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`).
 
 ### `/scaffold-endpoint` (candidate — execute-time, Phase 3; user-invoked only)
 
@@ -654,7 +809,7 @@ The triggers below use the same file-path / label / keyword axes as the main cat
 
 **Example (hypothetical):** A new `GET /api/v1/servers/:id/audit-log` route — `/scaffold-endpoint` lays down the handler + tests + registration.
 
-**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`, restored per #1387 after the #1391 sync regression).
+**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`).
 
 ### `/create-migration` (candidate — execute-time, Phase 3; user-invoked only)
 
@@ -667,11 +822,11 @@ The triggers below use the same file-path / label / keyword axes as the main cat
 
 **Example (hypothetical):** Adding a `user_preferences` table — `/create-migration` produces the numbered `.up.sql` + `.down.sql` pair to convention.
 
-**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire (schema changes are often access-control / encryption-sensitive); the model never invokes it in any mode (`disable-model-invocation: true`, restored per #1387 after the #1391 sync regression).
+**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire (schema changes are often access-control / encryption-sensitive); the model never invokes it in any mode (`disable-model-invocation: true`).
 
 ### `/verify-quality-gate` (always-dispatch when present — validate-time, Phase 4)
 
-**Use case:** Check the repo's code-quality gate predictions locally before push — new-code-coverage threshold, blocker/critical issue count, security hotspots. Catches gate failures pre-CI rather than waiting for the post-push scan. When the repo ships this skill it is an **always-dispatch** Phase 4 check; absent, the orchestrator skips it per the resilience rule. The Phase 2/4 cross-dispatch of `/engineering:testing-strategy` keys off this skill's coverage-miss signal when it is present.
+**Use case:** Check the repo's code-quality gate predictions locally before push — new-code-coverage threshold, blocker/critical issue count, security hotspots. Catches gate failures pre-CI rather than waiting for the post-push scan. Ships in `core-lifecycle`, and runs the lint/type-check/test commands the repo declares in `.quality_gate.checks[]` — with none declared it reports UNVERIFIED rather than inferring a toolchain. It is an **always-dispatch** Phase 4 check when `.quality_gate.enabled` is true; with the gate disabled, or the skill absent from a partial install, the orchestrator skips it per the resilience rule. The Phase 2/4 cross-dispatch of `/engineering:testing-strategy` keys off this skill's coverage-miss signal when it is present.
 
 **Example (hypothetical):** For a pure-docs PR the gate filters non-source files and reduces to a passive check.
 
@@ -700,7 +855,7 @@ The triggers below use the same file-path / label / keyword axes as the main cat
 
 **Example (hypothetical):** Before cutting a new tag, run `/release-checklist <version>` to verify CI green on the main branch, no open P1/P2 issues for the milestone, and no critical dependency alerts.
 
-**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`, restored per #1387 after the #1391 sync regression).
+**Mode interaction:** user-invoked only — surfaced as a developer suggestion when triggers fire; the model never invokes it in any mode (`disable-model-invocation: true`).
 
 ---
 
@@ -710,7 +865,7 @@ Adding a new dispatchable skill = adding an entry to this file. The catalog is t
 
 ### Eligibility
 
-- Must be a registered skill invocable via the `Skill` tool (not a one-off agent, not an inline workflow).
+- Must be a **model-invocable target**: either a registered skill eligible for model invocation under the [nested skill contract](nested-skills.md), OR a bundled/saved **dynamic workflow** invocable via the Workflow tool by name (e.g. `/deep-research`, dispatched as `name: deep-research`). NOT a one-off ad-hoc agent or an inline single-use workflow script. A workflow-dispatched entry MUST state its dispatch path in its Use case (see `/deep-research` for the precedent).
 - Must be present in the plugin inventory of the project — if the skill is only available locally, document that limitation in the entry's Use case section.
 - Must have a clear `/dev-lifecycle` phase placement (one of Phase 1–9 or Cross-cutting).
 
