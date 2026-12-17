@@ -12,3 +12,4 @@
 !.claude/.agentic-dev-tooling.lock
 !.claude/repo-config.example.json
 !.claude/repo-config.reference.md
+__pycache__/
