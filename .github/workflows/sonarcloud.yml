@@ -78,6 +78,8 @@ jobs:
           "$python" -m pip install --disable-pip-version-check --no-index --no-deps 'coverage @ https://files.pythonhosted.org/packages/fb/b5/3039295337fcda9dfcaf6d4d294246c4400587d8f4a23b29b001c5cea588/coverage-7.17.4-py3-none-any.whl#sha256=0f9547c30aeef70904ede391f4cb43d2ddd0a0d2d8fb4a96c75cc422f64afaac'
           "$python" -I -m coverage run --branch --include=.github/scripts/protected_sonar.py .github/scripts/test_protected_sonar.py
           "$python" -I -m coverage xml --fail-under=80 -o coverage/protected-sonar.xml
+      - name: Test the native review config
+        run: python3 -I -B tests/test_native_review_config.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-coverage
@@ -127,7 +129,7 @@ jobs:
                 echo "::error::Protected SonarCloud run ID did not match the dispatch receipt."
                 exit 1
               fi
-              gh run watch "$child" --exit-status --interval 20
+              gh run watch "$child" --exit-status --interval 5
               exit
             fi
             if [[ "$registered" != *"HTTP 404"* ]] || (( registration_attempt == 10 )); then
@@ -141,6 +143,7 @@ jobs:
     name: Reject non-main dispatch
     if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 1
     permissions: {}
     steps:
       - name: Reject non-main protected dispatch
